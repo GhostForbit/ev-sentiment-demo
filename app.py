@@ -49,15 +49,22 @@ def read_csv_auto(filepath_or_bytes, is_uploaded=False) -> pd.DataFrame:
             continue
     raise RuntimeError("所有常见编码均无法解析该 CSV 文件")
 
+# ============== 读取内置默认 Key（带异常兜底） ==============
+_DEFAULT_KEY = ""
+try:
+    _DEFAULT_KEY = st.secrets.get("DEEPSEEK_API_KEY", "")
+except Exception:
+    pass  # 本地没有 .streamlit/secrets.toml 时 st.secrets 可能抛异常
+
 # ============== 侧边栏 ==============
 with st.sidebar:
     st.header("⚙️ 配置面板")
 
     st.subheader("🔑 大模型 API")
-    api_key = st.text_input(
+    api_key_input = st.text_input(
         "API Key", type="password",
-        help="OpenAI 兼容格式的 API Key",
-        value=st.session_state.get("api_key", ""),
+        help="已内置演示 Key，可直接运行；如需使用自己的 Key 请在此输入",
+        value=st.session_state.get("api_key_input", ""),
     )
     base_url = st.text_input(
         "Base URL",
@@ -67,9 +74,16 @@ with st.sidebar:
         "模型名称",
         value=st.session_state.get("model_name", "deepseek-chat"),
     )
-    st.session_state["api_key"] = api_key
+    st.session_state["api_key_input"] = api_key_input
     st.session_state["base_url"] = base_url
     st.session_state["model_name"] = model_name
+
+    # 解析最终生效的 Key：用户输入优先，否则回退到内置默认
+    api_key = api_key_input or _DEFAULT_KEY
+    if _DEFAULT_KEY and not api_key_input:
+        st.caption("🧠 当前使用内置演示 Key")
+    elif api_key_input:
+        st.caption("👤 当前使用你自己输入的 Key")
 
     st.divider()
 
@@ -207,8 +221,8 @@ st.caption("基于大模型 API 的评论属性抽取、情感分析与可视化
 
 # ============== 执行解析 ==============
 if start_btn:
-    if not api_key:
-        st.error("❌ 请先在左侧边栏填写 API Key")
+    if not api_key and not _DEFAULT_KEY:
+        st.error("❌ 未检测到任何 API Key，请在左侧边栏输入")
     elif df_source is None:
         st.error("❌ 请先加载或上传 CSV 数据")
     else:
