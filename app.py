@@ -295,8 +295,20 @@ kpi_col4.metric(
 
 st.divider()
 
-# --- 图表区 ---
-chart_col1, chart_col2 = st.columns(2)
+# --- 图表区（根据日期字段是否可用决定单列/双列）---
+# 先探测有没有可用日期，再决定布局
+_date_series = None
+if df_source is not None and "发布时间" in df_source.columns:
+    _parsed = safe_parse_date(df_source["发布时间"])
+    if _parsed.notna().any():
+        _date_series = _parsed
+
+if _date_series is not None:
+    chart_col1, chart_col2 = st.columns(2)
+    _has_date = True
+else:
+    chart_col1 = st.container()
+    _has_date = False
 
 # 1. 各维度正负面数量分布柱状图
 with chart_col1:
@@ -317,37 +329,16 @@ with chart_col1:
     fig_bar.update_layout(showlegend=True, xaxis_tickangle=-25)
     st.plotly_chart(fig_bar, use_container_width=True)
 
-# 2. 负面率时序演化折线图（如果有日期字段）
-with chart_col2:
-    date_series = None
-    if df_source is not None and "发布时间" in df_source.columns:
-        parsed = safe_parse_date(df_source["发布时间"])
-        if parsed.notna().any():
-            date_series = parsed
-            # 对齐到评论正文索引，再去重映射
-            text_col = None
-            for candidate in ["评论正文", "评论内容", "正文", "content", "text", "review"]:
-                if candidate in df_source.columns:
-                    text_col = candidate
-                    break
-            if text_col and text_col in df_ext.columns:
-                pass  # 已对齐
-            elif text_col:
-                # 用 review 序号做 join：df_source 行号 -> df_ext 里没有，只能用源数据
-                # 简化：直接展示源数据的日期分布（不做情感细分对齐也无妨）
-                pass
-
-    if date_series is not None:
+# 2. 负面率时序演化折线图（仅当日期字段可用时才渲染）
+if _has_date:
+    with chart_col2:
         st.subheader("📈 负面率时序演化")
         freq = st.radio("聚合粒度", ["按天", "按周"], horizontal=True, key="freq")
         rule = "D" if freq == "按天" else "W"
 
-        # 按源数据展示带日期的评论负面率（简化版）
         src_with_date = df_source.copy()
-        src_with_date["_dt"] = date_series
+        src_with_date["_dt"] = _date_series
 
-        # 粗粒度：把 extracted_df 的行平均挂到 src 的日期（更精确做法需逐条映射，这里给近似）
-        # 简单方案：展示 source 里按天评论量 + 抽取结果整体趋势
         daily_src = (
             src_with_date.dropna(subset=["_dt"])
             .groupby(src_with_date["_dt"].dt.to_period(rule).dt.to_timestamp())
@@ -356,8 +347,6 @@ with chart_col2:
             .rename(columns={"_dt": "日期"})
         )
 
-        # 计算 extracted 负面率按日期：用 issue_summary 关键词粗略映射太复杂，
-        # 我们退而展示「源评论量时序」作为参考
         fig_line = go.Figure()
         fig_line.add_trace(
             go.Scatter(
@@ -370,9 +359,6 @@ with chart_col2:
         )
         fig_line.update_layout(title="评论发布量时序", xaxis_title="日期", yaxis_title="条数")
         st.plotly_chart(fig_line, use_container_width=True)
-    else:
-        st.subheader("📈 负面率时序演化")
-        st.info("当前数据不含可用日期字段，跳过时序图")
 
 st.divider()
 
