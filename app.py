@@ -54,7 +54,7 @@ _DEFAULT_KEY = ""
 try:
     _DEFAULT_KEY = st.secrets.get("DEEPSEEK_API_KEY", "")
 except Exception:
-    pass  # 本地没有 .streamlit/secrets.toml 时 st.secrets 可能抛异常
+    pass
 
 # ============== 侧边栏 ==============
 with st.sidebar:
@@ -63,7 +63,7 @@ with st.sidebar:
     st.subheader("🔑 大模型 API")
     api_key_input = st.text_input(
         "API Key", type="password",
-        help="已内置演示 Key，可直接运行；如需使用自己的 Key 请在此输入",
+        help="留空则自动读取内置 Key；如部署端未配置，请在此填写",
         value=st.session_state.get("api_key_input", ""),
     )
     base_url = st.text_input(
@@ -78,12 +78,17 @@ with st.sidebar:
     st.session_state["base_url"] = base_url
     st.session_state["model_name"] = model_name
 
-    # 解析最终生效的 Key：用户输入优先，否则回退到内置默认
+    # 最终生效的 Key
     api_key = api_key_input or _DEFAULT_KEY
-    if _DEFAULT_KEY and not api_key_input:
-        st.caption("🧠 当前使用内置演示 Key")
+    # 只要输入框为空（不管 secrets 有没有），就算"走内置" → 自动限流
+    # 输入框有值 → 用户自己的 Key → 不限流
+    _using_builtin = not bool(api_key_input)
+
+    if _using_builtin and _DEFAULT_KEY:
+        st.caption("ℹ️ 当前使用内置演示 Key（单次限测 25 条）")
     elif api_key_input:
-        st.caption("👤 当前使用你自己输入的 Key")
+        st.caption("👤 已使用个人 Key，全量解析")
+    # 都没有 → 后面会报错，这里什么都不显示也没关系
 
     st.divider()
 
@@ -221,8 +226,8 @@ st.caption("基于大模型 API 的评论属性抽取、情感分析与可视化
 
 # ============== 执行解析 ==============
 if start_btn:
-    if not api_key and not _DEFAULT_KEY:
-        st.error("❌ 未检测到任何 API Key，请在左侧边栏输入")
+    if not api_key:
+        st.error("❌ 未检测到 API Key，请在左侧边栏填写或配置 secrets")
     elif df_source is None:
         st.error("❌ 请先加载或上传 CSV 数据")
     else:
@@ -237,6 +242,16 @@ if start_btn:
         else:
             st.info(f"使用评论列：`{text_col}`，共 {len(df_source)} 条，开始调用大模型...")
             valid_reviews = df_source[text_col].dropna().astype(str).tolist()
+
+            # 内置 Key 自动限流 25 条
+            MAX_DEMO = 25
+            if _using_builtin and len(valid_reviews) > MAX_DEMO:
+                valid_reviews = valid_reviews[:MAX_DEMO]
+                st.warning(
+                    f"ℹ️ 内置演示 Key 限测 {MAX_DEMO} 条，已自动截取前 {MAX_DEMO} 条解析；"
+                    f"如需全量解析，请在左侧填入个人 API Key。"
+                )
+
             with st.spinner("大模型解析中，请稍候..."):
                 raw_results, usage = call_llm_batch(valid_reviews)
 
